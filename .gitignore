@@ -1,0 +1,20 @@
+# Python virtual environments & caches
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+
+# Node dependencies
+node_modules/
+
+# Local uploaded PDFs, vector database, and runtime state
+rag-chatbot/data/uploads/
+rag-chatbot/data/chroma_db/
+rag-chatbot/data/indexed_doc.json
+
+# Environment & OS files
+.env
+.DS_Store
+Thumbs.db
+*.log
