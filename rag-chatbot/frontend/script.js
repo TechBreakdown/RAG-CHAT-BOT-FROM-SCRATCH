@@ -70,6 +70,25 @@
     topbarSettingsBtn: document.getElementById('topbarSettingsBtn'),
     settingsModal: document.getElementById('settingsModal'),
     closeSettingsBtn: document.getElementById('closeSettingsBtn'),
+
+    sidebarModelLabel: document.getElementById('sidebarModelLabel'),
+    modeOllamaBtn: document.getElementById('modeOllamaBtn'),
+    modeApiBtn: document.getElementById('modeApiBtn'),
+    ollamaPanel: document.getElementById('ollamaPanel'),
+    apiPanel: document.getElementById('apiPanel'),
+    ollamaModelInput: document.getElementById('ollamaModelInput'),
+    saveOllamaBtn: document.getElementById('saveOllamaBtn'),
+    savedKeyCard: document.getElementById('savedKeyCard'),
+    savedKeyProvider: document.getElementById('savedKeyProvider'),
+    savedKeyMask: document.getElementById('savedKeyMask'),
+    removeApiKeyBtn: document.getElementById('removeApiKeyBtn'),
+    apiModelSelect: document.getElementById('apiModelSelect'),
+    refreshModelsBtn: document.getElementById('refreshModelsBtn'),
+    apiKeyForm: document.getElementById('apiKeyForm'),
+    apiKeyInput: document.getElementById('apiKeyInput'),
+    platformOverrideSelect: document.getElementById('platformOverrideSelect'),
+    saveApiKeyBtn: document.getElementById('saveApiKeyBtn'),
+    providerFeedback: document.getElementById('providerFeedback'),
   };
 
   function generateId(prefix = 'id') {
@@ -149,13 +168,92 @@
     if (mode === 'offline') el.backendStatusPill.classList.add('is-offline');
   }
 
+  function setProviderFeedback(message, type = 'success') {
+    if (!el.providerFeedback) return;
+    if (!message) {
+      el.providerFeedback.textContent = '';
+      el.providerFeedback.hidden = true;
+      el.providerFeedback.classList.remove('is-success', 'is-error', 'is-warning');
+      return;
+    }
+    el.providerFeedback.textContent = message;
+    el.providerFeedback.classList.remove('is-success', 'is-error', 'is-warning');
+    el.providerFeedback.classList.add(`is-${type}`);
+    el.providerFeedback.hidden = false;
+  }
+
+  function setActiveModeTab(mode) {
+    const isApi = mode === 'api';
+    el.modeOllamaBtn.classList.toggle('is-active', !isApi);
+    el.modeOllamaBtn.setAttribute('aria-selected', String(!isApi));
+    el.modeApiBtn.classList.toggle('is-active', isApi);
+    el.modeApiBtn.setAttribute('aria-selected', String(isApi));
+    el.ollamaPanel.hidden = isApi;
+    el.apiPanel.hidden = !isApi;
+  }
+
+  function applyProviderStatus(providerData, ollamaData = null) {
+    if (!providerData) return;
+    state.provider = providerData;
+
+    const mode = providerData.mode === 'api' && providerData.api && providerData.api.has_key ? 'api' : 'ollama';
+    setActiveModeTab(mode);
+
+    if (el.ollamaModelInput && providerData.ollama_model) {
+      el.ollamaModelInput.value = providerData.ollama_model;
+    }
+
+    const apiInfo = providerData.api || {};
+    if (apiInfo.has_key) {
+      el.savedKeyCard.hidden = false;
+      el.savedKeyProvider.textContent = `${apiInfo.provider_name || 'API Provider'} (Stored Locally)`;
+      el.savedKeyMask.textContent = `Key: ${apiInfo.masked_key || '••••••••'}`;
+
+      const models = Array.isArray(apiInfo.recorded_models) ? apiInfo.recorded_models : [];
+      el.apiModelSelect.innerHTML = '';
+      models.forEach((modelName) => {
+        const opt = document.createElement('option');
+        opt.value = modelName;
+        opt.textContent = modelName;
+        if (modelName === apiInfo.model) opt.selected = true;
+        el.apiModelSelect.appendChild(opt);
+      });
+    } else {
+      el.savedKeyCard.hidden = true;
+      el.apiModelSelect.innerHTML = '';
+    }
+
+    if (mode === 'api') {
+      if (el.sidebarModelLabel) {
+        el.sidebarModelLabel.textContent = apiInfo.model || apiInfo.provider_name || 'API';
+      }
+      setBackendStatusPill(`${apiInfo.provider_name || 'API'} Ready`, 'online');
+    } else {
+      if (el.sidebarModelLabel) {
+        el.sidebarModelLabel.textContent = providerData.ollama_model || 'llama3.2:3b';
+      }
+      if (ollamaData) {
+        if (ollamaData.connected && ollamaData.model_available) {
+          setBackendStatusPill('Ollama Ready', 'online');
+        } else if (ollamaData.connected) {
+          setBackendStatusPill('Model Missing', 'offline');
+        } else {
+          setBackendStatusPill('Ollama Offline', 'offline');
+        }
+      }
+    }
+  }
+
   async function fetchBackendHealth() {
     try {
       const response = await fetch(`${API_BASE}/api/health`);
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       const data = await response.json();
 
-      if (data.ollama && data.ollama.connected && data.ollama.model_available) {
+      state.lastOllamaStatus = data.ollama || null;
+      if (data.provider) {
+        applyProviderStatus(data.provider, data.ollama || null);
+      } else if (data.ollama && data.ollama.connected && data.ollama.model_available) {
         setBackendStatusPill('Ollama Ready', 'online');
       } else if (data.ollama && data.ollama.connected) {
         setBackendStatusPill('Model Missing', 'offline');
@@ -202,6 +300,8 @@
   }
 
   function openSettingsModal() {
+    setProviderFeedback('');
+    el.apiKeyInput.value = '';
     el.settingsModal.hidden = false;
     el.closeSettingsBtn.focus();
   }
@@ -806,6 +906,175 @@
       if (event.target === el.settingsModal) closeSettingsModal();
     });
 
+    el.modeOllamaBtn.addEventListener('click', async () => {
+      setProviderFeedback('');
+      setActiveModeTab('ollama');
+      if (state.provider && state.provider.mode === 'api') {
+        try {
+          const resp = await fetch(`${API_BASE}/api/provider/mode`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ mode: 'ollama' }),
+          });
+          const data = await resp.json();
+          if (resp.ok) {
+            applyProviderStatus(data, state.lastOllamaStatus);
+            fetchBackendHealth();
+          }
+        } catch {
+          // Ignore network error on tab switch
+        }
+      }
+    });
+
+    el.modeApiBtn.addEventListener('click', async () => {
+      setProviderFeedback('');
+      setActiveModeTab('api');
+      if (state.provider && state.provider.api && state.provider.api.has_key && state.provider.mode !== 'api') {
+        try {
+          const resp = await fetch(`${API_BASE}/api/provider/mode`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ mode: 'api' }),
+          });
+          const data = await resp.json();
+          if (resp.ok) {
+            applyProviderStatus(data, state.lastOllamaStatus);
+            setProviderFeedback(`Switched to ${data.api.provider_name} (${data.api.model}).`, 'success');
+          }
+        } catch {
+          // Ignore
+        }
+      }
+    });
+
+    el.saveOllamaBtn.addEventListener('click', async () => {
+      setProviderFeedback('');
+      const ollamaModel = (el.ollamaModelInput.value || '').trim() || 'llama3.2:3b';
+      el.saveOllamaBtn.disabled = true;
+      try {
+        const resp = await fetch(`${API_BASE}/api/provider/mode`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ mode: 'ollama', ollama_model: ollamaModel }),
+        });
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok) throw new Error(data.detail || 'Failed to update Ollama settings.');
+        await fetchBackendHealth();
+        setProviderFeedback(`Using Local Ollama (${ollamaModel}).`, 'success');
+      } catch (err) {
+        setProviderFeedback(err.message || 'Failed to save Ollama settings.', 'error');
+      } finally {
+        el.saveOllamaBtn.disabled = false;
+      }
+    });
+
+    el.apiKeyForm.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      setProviderFeedback('');
+      const rawKey = (el.apiKeyInput.value || '').trim();
+      if (!rawKey) {
+        setProviderFeedback('Please paste an API key first.', 'error');
+        return;
+      }
+
+      const providerOverride = el.platformOverrideSelect.value;
+      el.saveApiKeyBtn.disabled = true;
+      el.saveApiKeyBtn.textContent = 'Detecting...';
+      try {
+        const resp = await fetch(`${API_BASE}/api/provider/api-key`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            api_key: rawKey,
+            provider: providerOverride === 'auto' ? null : providerOverride,
+            activate: true,
+          }),
+        });
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok) throw new Error(data.detail || 'Could not save API key.');
+
+        el.apiKeyInput.value = '';
+        el.platformOverrideSelect.value = 'auto';
+        applyProviderStatus(data, state.lastOllamaStatus);
+        if (data.warning) {
+          setProviderFeedback(
+            `Detected ${data.api.provider_name} · ${data.api.recorded_models.length} models recorded. Note: ${data.warning}`,
+            'warning'
+          );
+        } else {
+          setProviderFeedback(
+            `Detected ${data.api.provider_name} · Recorded ${data.api.recorded_models.length} models. Key stored locally and hidden.`,
+            'success'
+          );
+        }
+      } catch (err) {
+        setProviderFeedback(err.message || 'Failed to validate API key.', 'error');
+      } finally {
+        el.saveApiKeyBtn.disabled = false;
+        el.saveApiKeyBtn.textContent = 'Save & Detect Models';
+      }
+    });
+
+    el.apiModelSelect.addEventListener('change', async () => {
+      const chosenModel = el.apiModelSelect.value;
+      if (!chosenModel) return;
+      try {
+        const resp = await fetch(`${API_BASE}/api/provider/mode`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ mode: 'api', api_model: chosenModel }),
+        });
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok) throw new Error(data.detail || 'Failed to switch model.');
+        applyProviderStatus(data, state.lastOllamaStatus);
+        setProviderFeedback(`Active model set to ${chosenModel}.`, 'success');
+      } catch (err) {
+        setProviderFeedback(err.message || 'Failed to switch model.', 'error');
+      }
+    });
+
+    el.refreshModelsBtn.addEventListener('click', async () => {
+      setProviderFeedback('');
+      el.refreshModelsBtn.disabled = true;
+      try {
+        const resp = await fetch(`${API_BASE}/api/provider/refresh-models`, {
+          method: 'POST',
+        });
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok) throw new Error(data.detail || 'Failed to refresh models.');
+        applyProviderStatus(data, state.lastOllamaStatus);
+        setProviderFeedback(
+          `Refreshed ${data.api.recorded_models.length} models for ${data.api.provider_name}.`,
+          data.warning ? 'warning' : 'success'
+        );
+      } catch (err) {
+        setProviderFeedback(err.message || 'Failed to refresh models.', 'error');
+      } finally {
+        el.refreshModelsBtn.disabled = false;
+      }
+    });
+
+    el.removeApiKeyBtn.addEventListener('click', async () => {
+      setProviderFeedback('');
+      el.removeApiKeyBtn.disabled = true;
+      try {
+        const resp = await fetch(`${API_BASE}/api/provider/api-key`, {
+          method: 'DELETE',
+        });
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok) throw new Error(data.detail || 'Failed to remove key.');
+        el.apiKeyInput.value = '';
+        applyProviderStatus(data, state.lastOllamaStatus);
+        await fetchBackendHealth();
+        setProviderFeedback('Stored API key removed. Switched back to Local Ollama.', 'success');
+      } catch (err) {
+        setProviderFeedback(err.message || 'Failed to remove API key.', 'error');
+      } finally {
+        el.removeApiKeyBtn.disabled = false;
+      }
+    });
+
     document.addEventListener('keydown', (event) => {
       if (event.key === 'Escape') {
         if (!el.settingsModal.hidden) closeSettingsModal();
@@ -823,6 +1092,14 @@
     updateSendButtonState();
     bindEvents();
     fetchBackendHealth();
+    if (window.VanillaTilt) {
+      window.VanillaTilt.init(document.querySelectorAll('.suggestion-card, .dropzone'), {
+        max: 4,
+        speed: 450,
+        glare: true,
+        'max-glare': 0.12,
+      });
+    }
   }
 
   init();

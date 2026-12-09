@@ -4,10 +4,11 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>RAG Chatbot</title>
-  <link rel="icon" type="image/svg+xml" href="./assets/logo.svg" />
+  <link rel="icon" type="image/jpeg" href="./assets/logo.jpg" />
   <link rel="stylesheet" href="./style.css" />
   <script src="./node_modules/marked/lib/marked.umd.js" defer></script>
   <script src="./node_modules/dompurify/dist/purify.min.js" defer></script>
+  <script src="./node_modules/vanilla-tilt/dist/vanilla-tilt.min.js" defer></script>
   <script src="./script.js" defer></script>
 </head>
 <body>
@@ -18,7 +19,7 @@
     <aside class="sidebar" id="sidebar" aria-label="Application Sidebar">
       <div class="sidebar-header">
         <a href="#" class="brand" aria-label="RAG Chatbot Home">
-          <img src="./assets/logo.svg" alt="RAG Chatbot" class="brand-logo" width="26" height="26" />
+          <img src="./assets/logo.jpg" alt="RAG Chatbot" class="brand-logo" width="28" height="28" />
           <span class="brand-name">RAG Chatbot</span>
         </a>
         <button
@@ -80,7 +81,7 @@
           <div class="user-avatar" aria-hidden="true">L</div>
           <div class="user-meta">
             <span class="user-name">Local User</span>
-            <span class="user-role">llama3.2:3b</span>
+            <span class="user-role" id="sidebarModelLabel">llama3.2:3b</span>
           </div>
         </div>
       </div>
@@ -303,11 +304,11 @@
 
   <!-- Settings Modal -->
   <div class="modal-overlay" id="settingsModal" role="dialog" aria-modal="true" aria-labelledby="settingsModalTitle" hidden>
-    <div class="modal-card">
+    <div class="modal-card modal-card-wide">
       <div class="modal-header">
         <div>
           <h2 class="modal-title" id="settingsModalTitle">Settings</h2>
-          <p class="modal-subtitle">Local RAG stack configuration</p>
+          <p class="modal-subtitle">Choose local Ollama or a locally-stored encrypted API key</p>
         </div>
         <button type="button" class="icon-btn" id="closeSettingsBtn" aria-label="Close settings">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -317,26 +318,105 @@
       </div>
 
       <div class="modal-body">
-        <div class="config-list">
-          <div class="config-item">
-            <span class="config-label">Model</span>
-            <span class="config-value">llama3.2:3b</span>
-          </div>
-          <div class="config-item">
-            <span class="config-label">Runtime</span>
-            <span class="config-value">Ollama</span>
-          </div>
-          <div class="config-item">
-            <span class="config-label">Embedding model</span>
-            <span class="config-value">all-MiniLM-L6-v2</span>
-          </div>
-          <div class="config-item">
-            <span class="config-label">Vector database</span>
-            <span class="config-value">ChromaDB (Persistent)</span>
+        <!-- Provider Mode Selector -->
+        <div class="provider-section">
+          <span class="field-label">Inference Mode</span>
+          <div class="mode-toggle" role="tablist" aria-label="Inference mode">
+            <button type="button" class="mode-btn is-active" id="modeOllamaBtn" data-mode="ollama" role="tab" aria-selected="true">
+              Local Ollama
+            </button>
+            <button type="button" class="mode-btn" id="modeApiBtn" data-mode="api" role="tab" aria-selected="false">
+              API Key (Auto-Detect)
+            </button>
           </div>
         </div>
+
+        <!-- Ollama Mode Panel -->
+        <div class="provider-panel" id="ollamaPanel">
+          <div class="config-list">
+            <div class="config-item">
+              <span class="config-label">Runtime</span>
+              <span class="config-value">Ollama (Local)</span>
+            </div>
+            <div class="config-item">
+              <label class="config-label" for="ollamaModelInput">Model</label>
+              <input type="text" id="ollamaModelInput" class="inline-input" value="llama3.2:3b" placeholder="llama3.2:3b" />
+            </div>
+            <div class="config-item">
+              <span class="config-label">Embedding model</span>
+              <span class="config-value">all-MiniLM-L6-v2</span>
+            </div>
+            <div class="config-item">
+              <span class="config-label">Vector database</span>
+              <span class="config-value">ChromaDB (Persistent)</span>
+            </div>
+          </div>
+          <div class="panel-actions">
+            <button type="button" class="btn-primary-sm" id="saveOllamaBtn">Use Local Ollama</button>
+          </div>
+        </div>
+
+        <!-- API Key Mode Panel -->
+        <div class="provider-panel" id="apiPanel" hidden>
+          <div class="saved-key-card" id="savedKeyCard" hidden>
+            <div class="saved-key-row">
+              <div>
+                <div class="saved-key-provider" id="savedKeyProvider">Detected Platform</div>
+                <div class="saved-key-mask" id="savedKeyMask">••••••••</div>
+              </div>
+              <button type="button" class="btn-danger-sm" id="removeApiKeyBtn">Remove Key</button>
+            </div>
+            <div class="model-select-row">
+              <label class="field-label" for="apiModelSelect">Auto-Recorded Models</label>
+              <div class="model-select-controls">
+                <select id="apiModelSelect" class="select-input"></select>
+                <button type="button" class="btn-secondary-sm" id="refreshModelsBtn" title="Refresh models from platform">Refresh</button>
+              </div>
+            </div>
+          </div>
+
+          <form id="apiKeyForm" class="api-key-form" autocomplete="off">
+            <div class="form-field">
+              <label class="field-label" for="apiKeyInput">Add / Replace API Key (hidden after save)</label>
+              <input
+                type="password"
+                id="apiKeyInput"
+                class="text-input"
+                placeholder="Paste any API key (sk-..., AIza..., gsk_..., sk-ant-..., hf_...)"
+                autocomplete="new-password"
+                spellcheck="false"
+              />
+            </div>
+
+            <div class="form-field">
+              <label class="field-label" for="platformOverrideSelect">Platform Detection</label>
+              <select id="platformOverrideSelect" class="select-input">
+                <option value="auto">Auto-detect from key (10+ platforms)</option>
+                <option value="openai">OpenAI (sk- / sk-proj-)</option>
+                <option value="anthropic">Anthropic (sk-ant-)</option>
+                <option value="gemini">Google Gemini (AIza)</option>
+                <option value="groq">Groq (gsk_)</option>
+                <option value="openrouter">OpenRouter (sk-or-)</option>
+                <option value="huggingface">Hugging Face (hf_)</option>
+                <option value="xai">xAI Grok (xai-)</option>
+                <option value="perplexity">Perplexity (pplx-)</option>
+                <option value="cerebras">Cerebras (csk-)</option>
+                <option value="nvidia">NVIDIA NIM (nvapi-)</option>
+                <option value="together">Together AI (tgp_v1_)</option>
+                <option value="deepseek">DeepSeek (sk-)</option>
+              </select>
+            </div>
+
+            <div class="panel-actions">
+              <button type="submit" class="btn-primary-sm" id="saveApiKeyBtn">Save &amp; Detect Models</button>
+            </div>
+          </form>
+        </div>
+
+        <p class="provider-feedback" id="providerFeedback" hidden></p>
+
         <div class="config-note">
-          Runs 100% locally via FastAPI, PyPDF, Sentence Transformers (CPU), ChromaDB, and Ollama.
+          API keys are encrypted and stored locally on this machine only. Once saved, the raw key is never displayed or returned by the UI.
         </div>
       </div>
     </div>

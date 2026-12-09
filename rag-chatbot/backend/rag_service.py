@@ -14,6 +14,11 @@ from sentence_transformers import SentenceTransformer
 
 import config
 from pdf_processor import PDFProcessingError, extract_pdf_pages
+from provider_service import (
+    ProviderError,
+    ProviderManager,
+    invoke_platform_chat,
+)
 
 
 class RAGServiceError(Exception):
@@ -31,7 +36,7 @@ class NoDocumentIndexedError(RAGServiceError):
 class RAGService:
     """Manages PDF ingestion, persistent vector storage, retrieval, and Ollama QA."""
 
-    def __init__(self) -> None:
+    def __init__(self, provider_manager: ProviderManager | None = None) -> None:
         self._embedder: SentenceTransformer | None = None
         self._chroma_client = chromadb.PersistentClient(
             path=str(config.CHROMA_PERSIST_DIR)
@@ -41,6 +46,7 @@ class RAGService:
             chunk_overlap=config.CHUNK_OVERLAP,
             separators=["\n\n", "\n", ". ", " ", ""],
         )
+        self.provider_manager = provider_manager or ProviderManager()
 
     def _get_embedder(self) -> SentenceTransformer:
         if self._embedder is None:
@@ -81,8 +87,9 @@ class RAGService:
             "chunks": collection.count(),
         }
 
-    def check_ollama(self) -> dict[str, Any]:
+    def check_ollama(self, model_name: str | None = None) -> dict[str, Any]:
         """Check whether Ollama is reachable and the configured model is pulled."""
+        target_model = model_name or config.OLLAMA_MODEL
         tags_url = f"{config.OLLAMA_BASE_URL.rstrip('/')}/api/tags"
         try:
             with urllib.request.urlopen(tags_url, timeout=3) as response:
@@ -100,7 +107,7 @@ class RAGService:
 
         models = [m.get("name", "") for m in payload.get("models", [])]
         model_available = any(
-            name == config.OLLAMA_MODEL or name.startswith(f"{config.OLLAMA_MODEL}:")
+            name == target_model or name.startswith(f"{target_model}:")
             for name in models
         )
         return {
@@ -110,21 +117,33 @@ class RAGService:
             "error": None
             if model_available
             else (
-                f"Model '{config.OLLAMA_MODEL}' is not installed in Ollama. "
-                f"Run: ollama pull {config.OLLAMA_MODEL}"
+                f"Model '{target_model}' is not installed in Ollama. "
+                f"Run: ollama pull {target_model}"
             ),
         }
 
     def check_health(self) -> dict[str, Any]:
         """Return full health and configuration status for the backend."""
-        ollama_status = self.check_ollama()
+        provider_status = self.provider_manager.get_public_status()
+        ollama_model = provider_status.get("ollama_model") or config.OLLAMA_MODEL
+        ollama_status = self.check_ollama(ollama_model)
         indexed_doc = self.get_indexed_document()
+
+        if provider_status["mode"] == "api" and provider_status["api"]["has_key"]:
+            active_model = provider_status["api"]["model"]
+            active_runtime = provider_status["api"]["provider_name"]
+        else:
+            active_model = ollama_model
+            active_runtime = "Ollama"
+
         return {
             "status": "ok",
             "ollama": ollama_status,
+            "provider": provider_status,
             "config": {
-                "model": config.OLLAMA_MODEL,
-                "runtime": "Ollama",
+                "mode": provider_status["mode"],
+                "model": active_model,
+                "runtime": active_runtime,
                 "embedding_model": config.EMBEDDING_MODEL_NAME,
                 "vector_db": "ChromaDB (Persistent)",
             },
@@ -227,9 +246,11 @@ class RAGService:
                 "No PDF document is indexed yet. Please upload a PDF first."
             )
 
-        ollama_status = self.check_ollama()
-        if not ollama_status["connected"] or not ollama_status["model_available"]:
-            raise OllamaUnavailableError(ollama_status["error"])
+        mode, active_model, platform_spec, api_key = self.provider_manager.get_active_credentials()
+        if mode == "ollama":
+            ollama_status = self.check_ollama(active_model)
+            if not ollama_status["connected"] or not ollama_status["model_available"]:
+                raise OllamaUnavailableError(ollama_status["error"])
 
         total_start = time.perf_counter()
 
@@ -296,36 +317,54 @@ class RAGService:
             "Answer based strictly on the context above:"
         )
 
-        llm = ChatOllama(
-            model=config.OLLAMA_MODEL,
-            base_url=config.OLLAMA_BASE_URL,
-            temperature=config.LLM_TEMPERATURE,
-            num_ctx=config.OLLAMA_NUM_CTX,
-        )
-
         llm_start = time.perf_counter()
-        try:
-            ai_message = llm.invoke(
-                [
-                    SystemMessage(content=config.RAG_SYSTEM_PROMPT),
-                    HumanMessage(content=user_prompt),
-                ]
+        eval_count: int | None = None
+        tokens_per_sec: float | None = None
+
+        if mode == "api" and platform_spec is not None and api_key is not None:
+            try:
+                answer_text, eval_count = invoke_platform_chat(
+                    platform_spec,
+                    api_key,
+                    active_model,
+                    config.RAG_SYSTEM_PROMPT,
+                    user_prompt,
+                    temperature=config.LLM_TEMPERATURE,
+                )
+            except ProviderError as exc:
+                raise RAGServiceError(str(exc)) from exc
+            llm_ms = round((time.perf_counter() - llm_start) * 1000, 1)
+            if isinstance(eval_count, int) and llm_ms > 0:
+                tokens_per_sec = round(eval_count / (llm_ms / 1000.0), 1)
+        else:
+            llm = ChatOllama(
+                model=active_model,
+                base_url=config.OLLAMA_BASE_URL,
+                temperature=config.LLM_TEMPERATURE,
+                num_ctx=config.OLLAMA_NUM_CTX,
             )
-            answer_text = str(ai_message.content).strip()
-        except Exception as exc:
-            raise OllamaUnavailableError(
-                f"Failed to generate answer with Ollama ({config.OLLAMA_MODEL}): {exc}"
-            ) from exc
 
-        llm_ms = round((time.perf_counter() - llm_start) * 1000, 1)
+            try:
+                ai_message = llm.invoke(
+                    [
+                        SystemMessage(content=config.RAG_SYSTEM_PROMPT),
+                        HumanMessage(content=user_prompt),
+                    ]
+                )
+                answer_text = str(ai_message.content).strip()
+            except Exception as exc:
+                raise OllamaUnavailableError(
+                    f"Failed to generate answer with Ollama ({active_model}): {exc}"
+                ) from exc
+
+            llm_ms = round((time.perf_counter() - llm_start) * 1000, 1)
+            meta = getattr(ai_message, "response_metadata", {}) or {}
+            eval_count = meta.get("eval_count")
+            eval_duration_ns = meta.get("eval_duration")
+            if isinstance(eval_count, int) and isinstance(eval_duration_ns, int) and eval_duration_ns > 0:
+                tokens_per_sec = round(eval_count / (eval_duration_ns / 1e9), 1)
+
         total_ms = round((time.perf_counter() - total_start) * 1000, 1)
-
-        meta = getattr(ai_message, "response_metadata", {}) or {}
-        eval_count = meta.get("eval_count")
-        eval_duration_ns = meta.get("eval_duration")
-        tokens_per_sec = None
-        if isinstance(eval_count, int) and isinstance(eval_duration_ns, int) and eval_duration_ns > 0:
-            tokens_per_sec = round(eval_count / (eval_duration_ns / 1e9), 1)
 
         sources.sort(key=lambda item: item["page"])
         return {

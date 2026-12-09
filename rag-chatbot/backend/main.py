@@ -7,6 +7,7 @@ from pydantic import BaseModel
 
 import config
 from pdf_processor import PDFProcessingError
+from provider_service import ProviderError
 from rag_service import (
     NoDocumentIndexedError,
     OllamaUnavailableError,
@@ -35,10 +36,71 @@ class ChatRequest(BaseModel):
     question: str
 
 
+class ApiKeyRequest(BaseModel):
+    api_key: str
+    provider: str | None = None
+    model: str | None = None
+    activate: bool = True
+
+
+class ProviderModeRequest(BaseModel):
+    mode: str | None = None
+    ollama_model: str | None = None
+    api_model: str | None = None
+
+
 @app.get("/api/health")
 def health_check():
-    """Return backend, Ollama, and indexed document status."""
+    """Return backend, Ollama, provider, and indexed document status."""
     return rag_service.check_health()
+
+
+@app.get("/api/provider")
+def get_provider_status():
+    """Return current provider mode, masked API key metadata, and recorded models."""
+    return rag_service.provider_manager.get_public_status()
+
+
+@app.post("/api/provider/api-key")
+def save_api_key(request: ApiKeyRequest):
+    """Detect platform from API key, auto-record models, and store encrypted key locally."""
+    try:
+        return rag_service.provider_manager.save_api_key(
+            request.api_key,
+            provider_override=request.provider,
+            model_override=request.model,
+            activate=request.activate,
+        )
+    except ProviderError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/provider/mode")
+def update_provider_mode(request: ProviderModeRequest):
+    """Switch between local Ollama and stored API key mode, or update active model."""
+    try:
+        return rag_service.provider_manager.update_selection(
+            mode=request.mode,
+            ollama_model=request.ollama_model,
+            api_model=request.api_model,
+        )
+    except ProviderError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/provider/refresh-models")
+def refresh_provider_models():
+    """Re-fetch and record available models using the locally stored API key."""
+    try:
+        return rag_service.provider_manager.refresh_saved_models()
+    except ProviderError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.delete("/api/provider/api-key")
+def delete_api_key():
+    """Delete the locally stored API key and switch back to Ollama."""
+    return rag_service.provider_manager.delete_api_key()
 
 
 @app.post("/api/upload")

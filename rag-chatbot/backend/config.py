@@ -8,6 +8,7 @@ DATA_DIR = BASE_DIR / "data"
 UPLOAD_DIR = DATA_DIR / "uploads"
 CHROMA_PERSIST_DIR = DATA_DIR / "chroma_db"
 INDEX_STATE_FILE = DATA_DIR / "indexed_doc.json"
+PROVIDER_CONFIG_FILE = DATA_DIR / "provider_config.json"
 FRONTEND_DIR = BASE_DIR / "frontend"
 
 # Ensure data directories exist

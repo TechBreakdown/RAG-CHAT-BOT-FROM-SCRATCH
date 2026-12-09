@@ -1,6 +1,6 @@
 # AI-Powered PDF Question Answering Chatbot (RAG)
 
-A **100% local, privacy-preserving Retrieval-Augmented Generation (RAG) chatbot** built with Python, LangChain, Ollama, HuggingFace Sentence Transformers, ChromaDB, and Streamlit. Upload PDF documents and ask natural-language questions to receive grounded answers with verifiable page citations—without paid API keys or cloud uploads.
+A **privacy-first Retrieval-Augmented Generation (RAG) chatbot** built with **FastAPI**, **ChromaDB**, **Sentence Transformers**, **PyPDF**, and a clean dark **HTML5 / CSS3 / Vanilla JavaScript** UI. Upload PDF documents and ask questions with grounded answers and verifiable page citations — using either **100% local Ollama** or a **locally encrypted API key** with automatic platform detection across 10+ AI providers (including free-tier **NVIDIA NIM**).
 
 ---
 
@@ -8,75 +8,99 @@ A **100% local, privacy-preserving Retrieval-Augmented Generation (RAG) chatbot*
 
 | Document | Description | Link |
 | :--- | :--- | :--- |
-| **Product Requirements Document** | Complete architecture, FR-01 to FR-10, hardware budget (16 GB RAM + NVIDIA MX GPU), UI wireframe, testing strategy, and milestones. | [PRD.md](./PRD.md) |
-| **Day 1 Setup Guide** | Step-by-step installation guide with official links for Python, Ollama (`llama3.2:3b`), virtual environment, and Python libraries. | [SETUP.md](./SETUP.md) |
+| **App Setup & Usage** | Quick start, dual-mode provider setup, and NVIDIA NIM free API guide. | [rag-chatbot/README.md](./rag-chatbot/README.md) |
+| **Product Requirements Document** | Architecture, requirements, hardware budget, UI wireframe, and milestones. | [PRD.md](./PRD.md) |
+| **Day 1 Setup Guide** | Environment & tooling installation guide for Windows. | [SETUP.md](./SETUP.md) |
 
 ---
 
-## Current Project Status
+## Key Features (v2 — Dual Inference Mode)
 
-- [x] **Planning & Architecture:** Complete PRD documented in [PRD.md](./PRD.md)
-- [x] **Environment & Tooling Guide:** Day 1 setup documented in [SETUP.md](./SETUP.md)
-- [ ] **Implementation (Milestones 1–6):** Pending PRD approval
-
----
-
-## How It Works (RAG Pipeline)
-
-```text
-PDF Upload → Text Extraction → Chunking → Embeddings → ChromaDB
-                                                          ↓
-Final Answer ← Ollama LLM ← Context Retrieval ← Similarity Search ← User Query
-```
-
-1. **Ingestion:** Uploaded PDFs are parsed page-by-page (`pypdf`), split into overlapping chunks (`RecursiveCharacterTextSplitter`), embedded locally on CPU (`all-MiniLM-L6-v2`), and stored in **ChromaDB** with page metadata.
-2. **Question Answering:** User queries are embedded and matched against ChromaDB via semantic similarity search; top relevant chunks are passed to a lightweight local **Ollama** model (`llama3.2:3b`) with strict context-only grounding rules and page citations.
+- **Two Inference Modes in Settings**:
+  1. **Local Ollama**: 100% offline inference using your local Ollama server (`llama3.2:3b` or any pulled model).
+  2. **API Key (Auto-Detect)**: Paste any supported API key — the backend automatically detects the platform, fetches & records available chat models, and stores the key **encrypted locally** (`rag-chatbot/data/provider_config.json`, gitignored). Once saved, the raw key is never shown in the UI or returned by the API.
+- **10+ Auto-Detected Platforms**: OpenAI, Anthropic, Google Gemini, Groq, OpenRouter, Hugging Face, xAI (Grok), Perplexity, Cerebras, NVIDIA NIM, Together AI, and DeepSeek.
+- **Free Hosted Option (NVIDIA NIM)**: Get a free `nvapi-...` key and free-tier models from [build.nvidia.com/models](https://build.nvidia.com/models).
+- **Local Embeddings & Vector Store**: PDFs are chunked and embedded locally on CPU (`sentence-transformers/all-MiniLM-L6-v2`) into persistent **ChromaDB** (`rag-chatbot/data/chroma_db`).
 
 ---
 
-## Technology Stack (Optimized for 16 GB RAM + NVIDIA MX-Series GPU)
-
-| Layer | Technology | Choice / Role |
-| :--- | :--- | :--- |
-| **Language** | Python (3.10–3.12) | Core application runtime |
-| **LLM Runtime** | Ollama | Local inference server (`localhost:11434`) |
-| **LLM** | `llama3.2:3b` *(alt: `qwen2.5:3b`, `llama3.2:1b`)* | Lightweight 4-bit quantized model suited for 2–4 GB MX VRAM + 16 GB RAM |
-| **Embeddings** | HuggingFace Sentence Transformers | `sentence-transformers/all-MiniLM-L6-v2` running on CPU |
-| **Vector Database** | ChromaDB | Embedded local vector & metadata store |
-| **RAG Framework** | LangChain | Loaders, text splitters, retrievers, and prompt orchestration |
-| **Frontend UI** | Streamlit | Interactive PDF upload, status tracking, chat UI, and source citations |
-| **PDF Parser** | `pypdf` | Lightweight page-level text and metadata extraction |
-
----
-
-## Planned Repository Structure
+## Repository Structure
 
 ```text
 RAG-CHAT-BOT-FROM-SCRATCH/
-├── README.md               # Main repository index & overview
-├── PRD.md                  # Product Requirements Document
-├── SETUP.md                # Day 1 installation & setup guide
-├── app.py                  # Streamlit chat & upload interface
-├── config.py               # Centralized model, chunking, and prompt config
-├── pdf_processor.py        # PDF validation & page-by-page text extraction
-├── text_splitter.py        # Overlapping semantic text chunking
-├── embeddings.py           # Local Sentence Transformer embeddings (CPU)
-├── vector_store.py         # ChromaDB indexing & reset management
-├── retriever.py            # Top-K similarity search & source formatting
-├── llm.py                  # Ollama client, health checks & grounded prompting
-├── rag_pipeline.py         # End-to-end ingestion & Q&A orchestration
-├── requirements.txt        # Python dependencies
-└── tests/                  # Automated unit & pipeline tests (pytest)
+├── README.md                         # Project overview & quick start
+├── PRD.md                            # Product Requirements Document
+├── SETUP.md                          # Day 1 environment setup guide
+└── rag-chatbot/
+    ├── README.md                     # App-specific setup & API mode guide
+    ├── backend/
+    │   ├── config.py                 # Model, chunking, and path configuration
+    │   ├── main.py                   # FastAPI REST API & static frontend serving
+    │   ├── pdf_processor.py          # PyPDF validation & page text extraction
+    │   ├── provider_service.py       # Platform auto-detection, local encryption & model recording
+    │   ├── rag_service.py            # Chunking, ChromaDB retrieval, Ollama & API Q&A
+    │   ├── test_provider_service.py  # Unit tests for provider detection & key security
+    │   └── requirements.txt          # Backend Python dependencies
+    ├── frontend/
+    │   ├── index.html                # Chat UI & Settings modal
+    │   ├── style.css                 # Dark theme & responsive layout
+    │   ├── script.js                 # Frontend state, upload, chat & provider controls
+    │   └── package.json              # marked & dompurify dependencies
+    └── data/                         # Local runtime uploads, ChromaDB & encrypted key (gitignored)
 ```
 
 ---
 
-## Quick Start (Day 1)
+## Quick Start
 
-Follow [SETUP.md](./SETUP.md) for full installation steps with official links:
+### 1. Install Frontend & Backend Dependencies
 
-```powershell
-git clone https://github.com/TechBreakdown/RAG-CHAT-BOT-FROM-SCRATCH.git
-cd RAG-CHAT-BOT-FROM-SCRATCH
-ollama pull llama3.2:3b
+```cmd
+cd rag-chatbot\frontend
+npm install
+
+cd ..\backend
+pip install -r requirements.txt
+```
+
+### 2. Run the App
+
+```cmd
+cd rag-chatbot\backend
+uvicorn main:app --host 127.0.0.1 --port 8000 --reload
+```
+
+Open **http://127.0.0.1:8000** in your browser.
+
+### 3. Choose Local Ollama or Free NVIDIA NIM API
+
+- **Local Ollama**: Run `ollama pull llama3.2:3b` and ensure Ollama is running at `http://localhost:11434`.
+- **Free API (NVIDIA NIM)**:
+  1. Visit [https://build.nvidia.com/models](https://build.nvidia.com/models), sign in, and click **Get API Key** (`nvapi-...`).
+  2. In the app, open **Settings** → **API Key (Auto-Detect)** → paste your key → **Save & Detect Models**.
+  3. Pick any auto-recorded free model (e.g. `meta/llama-3.3-70b-instruct` or `meta/llama-3.1-8b-instruct`).
+
+---
+
+## REST API Endpoints
+
+| Method | Endpoint | Description |
+| :--- | :--- | :--- |
+| `GET` | `/api/health` | Backend, Ollama, active provider, and indexed PDF status |
+| `POST` | `/api/upload` | Upload, chunk, embed, and index a PDF |
+| `DELETE` | `/api/document` | Clear the currently indexed PDF from ChromaDB |
+| `POST` | `/api/chat` | Ask a question against the indexed PDF |
+| `GET` | `/api/provider` | Get active mode, masked key info, and recorded models |
+| `POST` | `/api/provider/api-key` | Auto-detect platform, record models, and encrypt key locally |
+| `POST` | `/api/provider/mode` | Switch between `ollama` and `api` or change active model |
+| `POST` | `/api/provider/refresh-models` | Re-fetch models for the saved API key |
+| `DELETE` | `/api/provider/api-key` | Delete the stored API key and revert to Ollama |
+
+---
+
+## Running Tests
+
+```cmd
+python -m pytest rag-chatbot/backend/test_provider_service.py -v
 ```

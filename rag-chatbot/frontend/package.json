@@ -12,6 +12,7 @@
   "type": "commonjs",
   "dependencies": {
     "dompurify": "^3.5.1",
-    "marked": "^18.4.0"
+    "marked": "^18.4.0",
+    "vanilla-tilt": "^1.8.1"
   }
 }
